@@ -1,0 +1,5 @@
+.deps/
+*.elc
+lisp/*.elc
+tests/*.elc
+.DS_Store

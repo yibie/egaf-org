@@ -1,0 +1,65 @@
+#+TITLE: Craft-Grade Org Documents at 120 FPS
+#+SUBTITLE: Hardware-accelerated typography, live bidirectional editing, and hot-swappable skins for GNU Emacs
+#+AUTHOR: egaf-org
+#+DATE: 2026-12-13
+#+TODO: TODO NEXT WAITING | DONE CANCELLED
+
+* Vision & Design Philosophy :design:craft:
+:PROPERTIES:
+:ID: egaf-org-showcase-vision
+:SKIN: craft
+:END:
+
+Traditional ~org-mode~ styling plugins rely on Emacs text properties and overlays, which slow down on multi-thousand-line files. *egaf-org* renders your live =.org= buffer on a native *120 FPS GPU canvas* via [[https://github.com/emacs-gfx/egaf][EGAF]], while keeping your plain-text file as the single source of truth.
+
+#+begin_quote
+[!TIP] Instant Skin Switching
+Press ~s~ to switch between *Craft*, *Editorial*, and *Minimal* skins, or press ~t~ to cycle *Emacs OKLCH*, *Dark*, and *Light* palettes without losing scroll position.
+#+end_quote
+
+* TODO [#A] Interactive Task & Checklist Workflow :workflow:
+Scheduled for <2026-12-13 Sun 10:00>. Click the *TODO* pill above to cycle its state directly in the underlying =.org= file, or click any checkbox below:
+
+- [X] Single-pass fast Org parser with exact buffer offsets
+- [X] Craft paper sheet layout with 740px reading measure
+- [ ] Custom user skin via ~egaf-org-define-skin~
+- [ ] Inline LaTeX preview with async ~dvipng~ caching
+
+* DONE [#B] Code Blocks with Copy & Babel Execution :code:
+
+#+NAME: gpu-frame-budget
+#+begin_src emacs-lisp
+(defun egaf-org-frame-budget (fps)
+  "Return per-frame budget in milliseconds for target FPS."
+  (/ 1000.0 (float fps)))
+
+(format "120 FPS budget: %.2f ms" (egaf-org-frame-budget 120))
+#+end_src
+
+* Interactive Tables & Formulas :data:
+
+| Skin      | Measure | Line Height | Sheet Frame | Best For                |
+|-----------+---------+-------------+-------------+-------------------------|
+| Craft     | 740px   |        1.68 | Yes         | Daily notes & knowledge |
+| Editorial | 680px   |        1.78 | No          | Long-form essays        |
+| Minimal   | 820px   |        1.55 | No          | Dense technical specs   |
+#+TBLFM: $1=$1
+
+* Mathematics & Callouts :math:
+
+Inline math like $E = mc^2$ and $\nabla \cdot \mathbf{E} = \frac{\rho}{\varepsilon_0}$ renders as clean typographic chips, while display equations render asynchronously via ~latex~ + ~dvipng~:
+
+$$
+\mathcal{F}(\omega) = \int_{-\infty}^{\infty} f(t) \, e^{-i \omega t} \, dt
+$$
+
+#+begin_quote
+[!NOTE] Native Emacs Undo
+Every block edit, checkbox toggle, and TODO cycle uses ~atomic-change-group~ in your =.org= buffer. Press ~g~ to jump to source and ~C-/~ to undo cleanly.
+#+end_quote
+
+-----
+
+* Next Milestones :roadmap:
+** NEXT Add inline Org-buffer embedding via ~egaf-mount-inline~
+** WAITING Explore syntax-highlighted token spans inside ~src~ blocks
