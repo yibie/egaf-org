@@ -5,7 +5,7 @@
 ;; Version: 0.1.0
 ;; Package-Requires: ((emacs "29.1") (egaf "0.1"))
 ;; Keywords: outlines, org, faces, gpu
-;; URL: https://github.com/emacs-gfx/egaf
+;; URL: https://github.com/yibie/egaf-org
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
