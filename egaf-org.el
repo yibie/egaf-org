@@ -86,35 +86,58 @@
 (defvar egaf-org--cleanup-table (make-hash-table :test 'eq :weakness 'key)
   "Weak map from `egaf-app' instance to its combined watcher cleanup thunk.")
 
+(defun egaf-org--load-stream-chunk (app anchor &optional scroll-top-p)
+  "Load and render the ~24KB streaming chunk at ANCHOR in APP's source buffer."
+  (let* ((buf (egaf-get app :source-buffer))
+         (doc (egaf-get app :doc))
+         (idx (and doc (plist-get doc :stream-index))))
+    (when (and (buffer-live-p buf) idx)
+      (let ((new-doc (egaf-org-parse-stream-chunk buf idx anchor)))
+        (egaf-batch
+          (egaf-set app :doc new-doc)
+          (egaf-set app :window-start 0))
+        (when scroll-top-p
+          (egaf-scroll-to app 'egaf-org-doc-viewport 0.0 nil))
+        new-doc))))
+
 (defun egaf-org--refresh-from-source (app)
-  "Re-parse APP's bound source `.org' buffer and update reactive `:doc'."
-  (let ((buf (egaf-get app :source-buffer)))
+  "Re-parse APP's bound source `.org' buffer (or active chunk in stream mode)."
+  (let ((buf (egaf-get app :source-buffer))
+        (doc (egaf-get app :doc)))
     (when (buffer-live-p buf)
-      (egaf-set app :doc (egaf-org-parse-buffer buf)))))
+      (if (and doc (plist-get doc :stream-p) (plist-get doc :stream-index))
+          (egaf-org--load-stream-chunk app (or (plist-get doc :chunk-beg) 1) nil)
+        (egaf-set app :doc (egaf-org-parse-buffer buf))))))
 
 (defun egaf-org--follow-source-point (app pt)
   "Highlight and smoothly scroll APP's preview to the Org block at PT."
   (when (and (egaf-get app :follow-cursor t) (integerp pt))
-    (let* ((doc (egaf-get app :doc))
-           (blk (and doc (egaf-org-parser-block-at-pos (plist-get doc :blocks) pt))))
-      (when blk
-        (let* ((bid (plist-get blk :id))
-               (prev-id (egaf-get app :active-id)))
-          (unless (eql bid prev-id)
-            (let* ((vis (egaf-org-visible-blocks (plist-get doc :blocks)
-                                                 (egaf-get app :collapsed)
-                                                 (egaf-get app :query)))
-                   (pos (cl-position-if (lambda (b) (= (plist-get b :id) bid)) vis))
-                   (win-size (max 20 egaf-org-ui-window-size)))
-              (egaf-batch
-                (egaf-set app :active-id bid)
-                (when pos
-                  (let ((target-win (* (/ pos win-size) win-size)))
-                    (unless (eql target-win (egaf-get app :window-start))
-                      (egaf-set app :window-start target-win)))))
-              (when (and pos (fboundp 'egaf-scroll-into-view))
-                (let ((node-id (intern (format "egaf-org-blk-%d" bid))))
-                  (egaf-scroll-into-view app 'egaf-org-doc-viewport node-id 48.0 t))))))))))
+    (let* ((doc (egaf-get app :doc)))
+      ;; In streaming mode, transparently load the chunk containing PT
+      (when (and doc (plist-get doc :stream-p))
+        (let ((cbeg (or (plist-get doc :chunk-beg) 1))
+              (cend (or (plist-get doc :chunk-end) 1)))
+          (when (or (< pt cbeg) (> pt cend))
+            (setq doc (egaf-org--load-stream-chunk app pt t)))))
+      (let ((blk (and doc (egaf-org-parser-block-at-pos (plist-get doc :blocks) pt))))
+        (when blk
+          (let* ((bid (plist-get blk :id))
+                 (prev-id (egaf-get app :active-id)))
+            (unless (eql bid prev-id)
+              (let* ((vis (egaf-org-visible-blocks (plist-get doc :blocks)
+                                                   (egaf-get app :collapsed)
+                                                   (egaf-get app :query)))
+                     (pos (cl-position-if (lambda (b) (= (plist-get b :id) bid)) vis))
+                     (win-size (max 20 egaf-org-ui-window-size)))
+                (egaf-batch
+                  (egaf-set app :active-id bid)
+                  (when pos
+                    (let ((target-win (* (/ pos win-size) win-size)))
+                      (unless (eql target-win (egaf-get app :window-start))
+                        (egaf-set app :window-start target-win)))))
+                (when (and pos (fboundp 'egaf-scroll-into-view))
+                  (let ((node-id (intern (format "egaf-org-blk-%d" bid))))
+                    (egaf-scroll-into-view app 'egaf-org-doc-viewport node-id 48.0 t)))))))))))
 
 (defun egaf-org--fast-find-file (file)
   "Open FILE into a live buffer without triggering heavy `org-mode' init.
@@ -122,7 +145,8 @@ If FILE is already visited in a buffer, reuse that buffer directly."
   (or (find-buffer-visiting file)
       (let ((auto-mode-alist nil)
             (magic-mode-alist nil)
-            (find-file-hook nil))
+            (find-file-hook nil)
+            (large-file-warning-threshold nil))
         (find-file-noselect file))))
 
 (defun egaf-org--bind-source-buffer (app buf &optional already-parsed)
@@ -200,26 +224,42 @@ When ALREADY-PARSED is non-nil, only attaches watchers without re-parsing."
              (egaf-notify app "Babel block executed" :variant 'success))
          (egaf-notify app (format "Babel error: %s" (or res "failed"))
                       :variant 'warning))))
+   :on-stream-prev
+   (lambda ()
+     (let* ((doc (egaf-get app :doc))
+            (cbeg (or (plist-get doc :chunk-beg) 1)))
+       (egaf-org--load-stream-chunk
+        app (max 1 (- cbeg egaf-org-stream-chunk-chars)) t)))
+   :on-stream-next
+   (lambda ()
+     (let* ((doc (egaf-get app :doc))
+            (cend (or (plist-get doc :chunk-end) 1)))
+       (egaf-org--load-stream-chunk app (1+ cend) t)))
    :on-toc-jump
    (lambda (heading)
      (let* ((hid (plist-get heading :id))
-            (doc (egaf-get app :doc))
-            (vis (egaf-org-visible-blocks (plist-get doc :blocks)
-                                          (egaf-get app :collapsed)
-                                          (egaf-get app :query)))
-            (pos (cl-position-if (lambda (b) (= (plist-get b :id) hid)) vis))
-            (win-size (max 20 egaf-org-ui-window-size)))
-       (egaf-batch
-         (egaf-set app :active-id hid)
-         (when pos
-           (egaf-set app :window-start (* (/ pos win-size) win-size))))
-       (when pos
-         (let ((node-id (intern (format "egaf-org-blk-%d" hid))))
-           (if (fboundp 'egaf-scroll-into-view)
-               (egaf-scroll-into-view app 'egaf-org-doc-viewport node-id 24.0 t)
-             (let ((rel-idx (mod pos win-size)))
-               (egaf-scroll-to app 'egaf-org-doc-viewport
-                               (float (* rel-idx 72)) t)))))))))
+            (hbeg (plist-get heading :beg))
+            (doc (egaf-get app :doc)))
+       (if (and doc (plist-get doc :stream-p) hbeg)
+           (progn
+             (egaf-org--load-stream-chunk app hbeg t)
+             (egaf-set app :active-id hid))
+         (let* ((vis (egaf-org-visible-blocks (plist-get doc :blocks)
+                                              (egaf-get app :collapsed)
+                                              (egaf-get app :query)))
+                (pos (cl-position-if (lambda (b) (= (plist-get b :id) hid)) vis))
+                (win-size (max 20 egaf-org-ui-window-size)))
+           (egaf-batch
+             (egaf-set app :active-id hid)
+             (when pos
+               (egaf-set app :window-start (* (/ pos win-size) win-size))))
+           (when pos
+             (let ((node-id (intern (format "egaf-org-blk-%d" hid))))
+               (if (fboundp 'egaf-scroll-into-view)
+                   (egaf-scroll-into-view app 'egaf-org-doc-viewport node-id 24.0 t)
+                 (let ((rel-idx (mod pos win-size)))
+                   (egaf-scroll-to app 'egaf-org-doc-viewport
+                                   (float (* rel-idx 72)) t)))))))))))
 
 ;;;; Keymap & Declarative EGAF Application
 
@@ -296,6 +336,18 @@ When ALREADY-PARSED is non-nil, only attaches watchers without re-parsing."
    (cons "r" (lambda (a)
                (egaf-org--refresh-from-source a)
                (egaf-notify a "Refreshed from .org buffer" :variant 'info)))
+   (cons "[" (lambda (a)
+               (let* ((doc (egaf-get a :doc))
+                      (cbeg (or (plist-get doc :chunk-beg) 1)))
+                 (when (and doc (plist-get doc :stream-p) (> cbeg 1))
+                   (egaf-org--load-stream-chunk
+                    a (max 1 (- cbeg egaf-org-stream-chunk-chars)) t)))))
+   (cons "]" (lambda (a)
+               (let* ((doc (egaf-get a :doc))
+                      (cend (or (plist-get doc :chunk-end) 1))
+                      (bsz (or (plist-get doc :buf-size) 0)))
+                 (when (and doc (plist-get doc :stream-p) (< cend bsz))
+                   (egaf-org--load-stream-chunk a (1+ cend) t)))))
    (cons "TAB" (lambda (a)
                  (when-let* ((aid (egaf-get a :active-id)))
                    (egaf-update a :collapsed

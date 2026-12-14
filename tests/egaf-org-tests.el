@@ -204,5 +204,30 @@ Second body text.
     (should (memq 'function cats))
     (should (memq 'comment cats))))
 
+(ert-deftest egaf-org-test-streaming-chunk-parse ()
+  "Verify two-tier streaming index + on-demand chunk jump preserves offsets."
+  (with-temp-buffer
+    (insert "#+TITLE: Big Book\n\n")
+    (dotimes (i 80)
+      (insert (format "* Chapter %d\nParagraph body for chapter %d with *bold* text.\n\n"
+                      (1+ i) (1+ i))))
+    (let* ((egaf-org-stream-threshold 1024)
+           (egaf-org-stream-chunk-chars 1200)
+           (doc (egaf-org-parse-buffer (current-buffer)))
+           (toc (plist-get doc :toc))
+           (idx (plist-get doc :stream-index)))
+      (should (eq (plist-get doc :stream-p) t))
+      (should (equal (plist-get doc :title) "Big Book"))
+      (should (= (length toc) 80))
+      ;; Initial chunk should parse only a subset of blocks
+      (should (< (length (plist-get doc :blocks)) 80))
+      ;; Jump directly to Chapter 60 via its global `:beg'
+      (let* ((ch60 (nth 59 toc))
+             (doc60 (egaf-org-parse-stream-chunk (current-buffer) idx (plist-get ch60 :beg)))
+             (first-h (cl-find 'heading (plist-get doc60 :blocks)
+                               :key (lambda (b) (plist-get b :type)))))
+        (should (equal (plist-get first-h :title) "Chapter 60"))
+        (should (= (plist-get first-h :beg) (plist-get ch60 :beg)))))))
+
 (provide 'egaf-org-tests)
 ;;; egaf-org-tests.el ends here

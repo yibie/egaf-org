@@ -290,6 +290,13 @@ Keeps massive Org files fast on first paint while allowing instant TOC jumps."
                     tail)))
          (has-prev (> eff-start 0))
          (has-next (> total-vis (+ eff-start (length slice))))
+         (stream-p (plist-get doc :stream-p))
+         (chunk-beg (or (plist-get doc :chunk-beg) 1))
+         (chunk-end (or (plist-get doc :chunk-end) 1))
+         (chunk-pct (or (plist-get doc :chunk-pct) 0))
+         (buf-size (or (plist-get doc :buf-size) 0))
+         (stream-has-prev (and stream-p (> chunk-beg 1)))
+         (stream-has-next (and stream-p (< chunk-end buf-size)))
          (stats (plist-get doc :stats))
          (sheet-p (and (plist-get theme :sheet-mode) (>= vw 680.0)))
          (sheet-pad (if (< vw 560.0) '(18 16) (plist-get theme :sheet-padding)))
@@ -355,8 +362,15 @@ Keeps massive Org files fast on first paint while allowing instant TOC jumps."
          :gap (plist-get theme :block-gap)
          ;; Document Cover Header
          (egaf-org-ui--doc-header theme doc)
-         ;; Previous window button for huge Org files
-         (when has-prev
+         ;; Previous stream chunk / window button
+         (when stream-has-prev
+           (egaf-hstack :width 'fill :justify 'center :padding '(4 0)
+             (egaf-button (format "↑ Previous section (at %d%%)" chunk-pct)
+                          :variant 'secondary :size 'xs :style st
+                          :on-click (lambda (_e)
+                                      (when-let* ((fn (plist-get callbacks :on-stream-prev)))
+                                        (funcall fn))))))
+         (when (and (not stream-p) has-prev)
            (egaf-hstack :width 'fill :justify 'center :padding '(4 0)
              (egaf-button (format "↑ Load previous blocks (%d hidden above)" eff-start)
                           :variant 'secondary :size 'xs :style st
@@ -385,8 +399,8 @@ Keeps massive Org files fast on first paint while allowing instant TOC jumps."
                             :properties-mode props-mode
                             :callbacks callbacks))
                          slice))))
-         ;; Next window button for huge Org files
-         (when has-next
+         ;; Next stream chunk / window button
+         (when (and (not stream-p) has-next)
            (egaf-hstack :width 'fill :justify 'center :padding '(8 0 0 0)
              (egaf-button (format "↓ Load more blocks (%d remaining)"
                                   (- total-vis (+ eff-start (length slice))))
@@ -394,16 +408,30 @@ Keeps massive Org files fast on first paint while allowing instant TOC jumps."
                           :on-click (lambda (_e)
                                       (egaf-set app :window-start
                                                 (+ eff-start win-size))
-                                      (egaf-scroll-to app 'egaf-org-doc-viewport 0.0 t)))))))))
+                                      (egaf-scroll-to app 'egaf-org-doc-viewport 0.0 t)))))
+         (when stream-has-next
+           (egaf-hstack :width 'fill :justify 'center :padding '(10 0 0 0)
+             (egaf-button (format "↓ Next section (from %d%%)"
+                                  (min 100 (round (* 100.0 (/ (float chunk-end) (max 1.0 (float buf-size)))))))
+                          :variant 'secondary :size 'xs :style st
+                          :on-click (lambda (_e)
+                                      (when-let* ((fn (plist-get callbacks :on-stream-next)))
+                                        (funcall fn))))))))))
      ;; 3. Concise Statusbar
      (egaf-statusbar
       :left (egaf-text ", Settings · f Follow · o Outline · / Filter · g Source · Click block to jump"
                        :size 11.0 :color (plist-get theme :text-muted) :ellipsis t)
-      :right (egaf-text (format "%s · %d/%d blocks · %d words"
-                                (plist-get theme :label)
-                                (length slice)
-                                total-vis
-                                (or (plist-get stats :words) 0))
+      :right (egaf-text (if stream-p
+                            (format "%s · Stream %d%% · %d headings · %.1f MB"
+                                    (plist-get theme :label)
+                                    chunk-pct
+                                    (or (plist-get stats :headings) 0)
+                                    (/ (float buf-size) 1048576.0))
+                          (format "%s · %d/%d blocks · %d words"
+                                  (plist-get theme :label)
+                                  (length slice)
+                                  total-vis
+                                  (or (plist-get stats :words) 0)))
                         :size 11.0 :font "tabular" :ellipsis nil
                         :color (plist-get theme :text-secondary)))
      ;; 4. Slide-over Appearance & Settings Drawer
